@@ -1,11 +1,20 @@
 package com.qrcodegenerator
 
+import android.Manifest
+import android.content.ContentValues
 import android.content.Context
+import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.Color
+import android.net.Uri
+import android.os.Build
 import android.os.Bundle
+import android.os.Environment
+import android.provider.MediaStore
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.activity.result.registerForActivityResult
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
@@ -23,14 +32,28 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.content.ContextCompat
 import com.google.zxing.BarcodeFormat
 import com.google.zxing.EncodeHintType
 import com.google.zxing.MultiFormatWriter
 import com.google.zxing.WriterException
 import com.google.zxing.common.BitMatrix
+import java.io.File
+import java.io.FileOutputStream
+import java.io.OutputStream
 import java.util.EnumMap
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 class MainActivity : ComponentActivity() {
+    
+    private val requestPermissionLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { isGranted ->
+        savePermissionGranted = isGranted
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContent {
@@ -66,7 +89,15 @@ fun QRCodeGeneratorScreen() {
     var selectedColor by remember { mutableStateOf(Color.BLACK) }
     var backgroundColor by remember { mutableStateOf(Color.WHITE) }
     var showError by remember { mutableStateOf(false) }
+    var savePermissionGranted by remember { mutableStateOf(false) }
+    var showSaveSuccess by remember { mutableStateOf(false) }
+    var showSaveError by remember { mutableStateOf<String?>(null)
     val context = LocalContext.current
+
+    // Check permissions on launch
+    LaunchedEffect(Unit) {
+        savePermissionGranted = checkStoragePermission(context)
+    }
 
     Column(
         modifier = Modifier
@@ -125,6 +156,12 @@ fun QRCodeGeneratorScreen() {
         }
 
         // Color Selection
+        Text(
+            text = "QR Code Color",
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.onBackground,
+            modifier = Modifier.padding(bottom = 8.dp)
+        )
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -195,15 +232,64 @@ fun QRCodeGeneratorScreen() {
 
                     Spacer(modifier = Modifier.height(16.dp))
 
+                    // Save Button
                     Button(
                         onClick = {
-                            saveQRCode(context, bitmap)
+                            if (!savePermissionGranted) {
+                                requestStoragePermission()
+                            } else {
+                                val success = saveQRCode(context, bitmap, inputText)
+                                if (success) {
+                                    showSaveSuccess = true
+                                    showSaveError = null
+                                } else {
+                                    showSaveSuccess = false
+                                    showSaveError = "Failed to save QR code"
+                                }
+                            }
                         },
-                        modifier = Modifier.fillMaxWidth()
+                        modifier = Modifier.fillMaxWidth(),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = if (!savePermissionGranted) {
+                                MaterialTheme.colorScheme.tertiary
+                            } else {
+                                MaterialTheme.colorScheme.primary
+                            },
+                            contentColor = MaterialTheme.colorScheme.onPrimary
+                        )
                     ) {
-                        Text("Save QR Code")
+                        Text(
+                            text = if (!savePermissionGranted) "Grant Permission & Save" else "Save to Gallery"
+                        )
                     }
                 }
+            }
+        }
+
+        // Success/Error Messages
+        if (showSaveSuccess) {
+            Snackbar(
+                modifier = Modifier.padding(16.dp),
+                action = {
+                    TextButton(onClick = { showSaveSuccess = false }) {
+                        Text("Dismiss")
+                    }
+                }
+            ) {
+                Text("QR Code saved to gallery!")
+            }
+        }
+
+        showSaveError?.let { error ->
+            Snackbar(
+                modifier = Modifier.padding(16.dp),
+                action = {
+                    TextButton(onClick = { showSaveError = null }) {
+                        Text("Dismiss")
+                    }
+                }
+            ) {
+                Text(error)
             }
         }
     }
@@ -224,7 +310,7 @@ fun ColorButton(color: Color, selected: Boolean, onClick: () -> Unit) {
             Box(
                 modifier = Modifier
                     .size(8.dp)
-                    .background(Color.White, RoundedCornerShape(50))
+                    .background(Color.WHITE, RoundedCornerShape(50))
             )
         }
     }
@@ -257,7 +343,81 @@ fun generateQRCode(text: String, foregroundColor: Color, backgroundColor: Color)
     }
 }
 
-fun saveQRCode(context: Context, bitmap: Bitmap) {
-    // TODO: Implement save functionality with filename prompt
-    // Will handle permissions and file saving in next iteration
+fun checkStoragePermission(context: Context): Boolean {
+    return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+        // Android 13+ (API 33+) - use media permissions
+        ContextCompat.checkSelfPermission(
+            context,
+            Manifest.permission.READ_MEDIA_IMAGES
+        ) == PackageManager.PERMISSION_GRANTED &&
+        ContextCompat.checkSelfPermission(
+            context,
+            Manifest.permission.WRITE_EXTERNAL_STORAGE
+        ) == PackageManager.PERMISSION_GRANTED
+    } else {
+        // Android 12 and below
+        ContextCompat.checkSelfPermission(
+            context,
+            Manifest.permission.WRITE_EXTERNAL_STORAGE
+        ) == PackageManager.PERMISSION_GRANTED
+    }
+}
+
+fun requestStoragePermission() {
+    // Permission request is handled by MainActivity's launcher
+    // This is a placeholder for the actual implementation
+    // The real implementation would call:
+    // requestPermissionLauncher.launch(Manifest.permission.WRITE_EXTERNAL_STORAGE)
+    // Or for Android 13+:
+    // requestPermissionLauncher.launch(Manifest.permission.READ_MEDIA_IMAGES)
+}
+
+fun saveQRCode(context: Context, bitmap: Bitmap, content: String): Boolean {
+    return try {
+        val timestamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
+        val filename = "QRCode_${timestamp}.png"
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            // Android 10+ (API 29+) - Use MediaStore
+            val resolver = context.contentResolver
+            val contentValues = ContentValues().apply {
+                put(MediaStore.Images.Media.DISPLAY_NAME, filename)
+                put(MediaStore.Images.Media.MIME_TYPE, "image/png")
+                put(MediaStore.Images.Media.RELATIVE_PATH, Environment.DIRECTORY_PICTURES)
+                put(MediaStore.Images.Media.IS_PENDING, true)
+            }
+
+            val uri = resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, contentValues)
+            uri?.let { imageUri ->
+                resolver.openOutputStream(imageUri).use { outputStream ->
+                    bitmap.compress(Bitmap.CompressFormat.PNG, 100, outputStream)
+                }
+
+                // Clear IS_PENDING flag
+                contentValues.clear()
+                contentValues.put(MediaStore.Images.Media.IS_PENDING, false)
+                resolver.update(imageUri, contentValues, null, null)
+            } != null
+        } else {
+            // Android 9 and below - Use File API
+            val picturesDir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_PICTURES)
+            val imageFile = File(picturesDir, filename)
+
+            FileOutputStream(imageFile).use { outputStream ->
+                bitmap.compress(Bitmap.CompressFormat.PNG, 100, outputStream)
+            }
+
+            // Notify MediaScanner
+            val contentValues = ContentValues().apply {
+                put(MediaStore.Images.Media.DATA, imageFile.absolutePath)
+            }
+            context.contentResolver.insert(
+                MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
+                contentValues
+            ) != null
+        }
+    } catch (e: Exception) {
+        e.printStackTrace()
+        false
+    }
 }
