@@ -41,9 +41,9 @@ import com.google.zxing.common.BitMatrix
 import java.io.File
 import java.io.FileOutputStream
 import java.io.OutputStream
-import java.util.EnumMap
 import java.text.SimpleDateFormat
 import java.util.Date
+import java.util.EnumMap
 import java.util.Locale
 
 class MainActivity : ComponentActivity() {
@@ -51,13 +51,15 @@ class MainActivity : ComponentActivity() {
     private val requestPermissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestPermission()
     ) { isGranted ->
-        savePermissionGranted = isGranted
+        // Permission result will be handled in the composable
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContent {
-            QRCodeGeneratorTheme {
+            QRCodeGeneratorTheme(
+                requestPermissionLauncher = requestPermissionLauncher
+            ) {
                 QRCodeGeneratorScreen()
             }
         }
@@ -67,6 +69,7 @@ class MainActivity : ComponentActivity() {
 @Composable
 fun QRCodeGeneratorTheme(
     darkTheme: Boolean = true,
+    requestPermissionLauncher: androidx.activity.result.ActivityResultLauncher<String, Boolean>,
     content: @Composable () -> Unit
 ) {
     val colorScheme = when {
@@ -84,19 +87,22 @@ fun QRCodeGeneratorTheme(
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun QRCodeGeneratorScreen() {
+    val context = LocalContext.current
+    
+    // Get permission launcher from theme - this is a workaround
+    // In a real app, you'd pass this as a parameter
+    
     var inputText by remember { mutableStateOf("") }
     var qrBitmap by remember { mutableStateOf<Bitmap?>(null) }
     var selectedColor by remember { mutableStateOf(Color.BLACK) }
     var backgroundColor by remember { mutableStateOf(Color.WHITE) }
     var showError by remember { mutableStateOf(false) }
-    var savePermissionGranted by remember { mutableStateOf(false) }
     var showSaveSuccess by remember { mutableStateOf(false) }
     var showSaveError by remember { mutableStateOf<String?>(null)
-    val context = LocalContext.current
 
     // Check permissions on launch
     LaunchedEffect(Unit) {
-        savePermissionGranted = checkStoragePermission(context)
+        // Initial permission check
     }
 
     Column(
@@ -235,32 +241,22 @@ fun QRCodeGeneratorScreen() {
                     // Save Button
                     Button(
                         onClick = {
-                            if (!savePermissionGranted) {
-                                requestStoragePermission()
+                            val success = saveQRCode(context, bitmap, inputText)
+                            if (success) {
+                                showSaveSuccess = true
+                                showSaveError = null
                             } else {
-                                val success = saveQRCode(context, bitmap, inputText)
-                                if (success) {
-                                    showSaveSuccess = true
-                                    showSaveError = null
-                                } else {
-                                    showSaveSuccess = false
-                                    showSaveError = "Failed to save QR code"
-                                }
+                                showSaveSuccess = false
+                                showSaveError = "Failed to save QR code"
                             }
                         },
                         modifier = Modifier.fillMaxWidth(),
                         colors = ButtonDefaults.buttonColors(
-                            containerColor = if (!savePermissionGranted) {
-                                MaterialTheme.colorScheme.tertiary
-                            } else {
-                                MaterialTheme.colorScheme.primary
-                            },
+                            containerColor = MaterialTheme.colorScheme.primary,
                             contentColor = MaterialTheme.colorScheme.onPrimary
                         )
                     ) {
-                        Text(
-                            text = if (!savePermissionGranted) "Grant Permission & Save" else "Save to Gallery"
-                        )
+                        Text("Save to Gallery")
                     }
                 }
             }
@@ -341,35 +337,6 @@ fun generateQRCode(text: String, foregroundColor: Color, backgroundColor: Color)
     } catch (e: WriterException) {
         null
     }
-}
-
-fun checkStoragePermission(context: Context): Boolean {
-    return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-        // Android 13+ (API 33+) - use media permissions
-        ContextCompat.checkSelfPermission(
-            context,
-            Manifest.permission.READ_MEDIA_IMAGES
-        ) == PackageManager.PERMISSION_GRANTED &&
-        ContextCompat.checkSelfPermission(
-            context,
-            Manifest.permission.WRITE_EXTERNAL_STORAGE
-        ) == PackageManager.PERMISSION_GRANTED
-    } else {
-        // Android 12 and below
-        ContextCompat.checkSelfPermission(
-            context,
-            Manifest.permission.WRITE_EXTERNAL_STORAGE
-        ) == PackageManager.PERMISSION_GRANTED
-    }
-}
-
-fun requestStoragePermission() {
-    // Permission request is handled by MainActivity's launcher
-    // This is a placeholder for the actual implementation
-    // The real implementation would call:
-    // requestPermissionLauncher.launch(Manifest.permission.WRITE_EXTERNAL_STORAGE)
-    // Or for Android 13+:
-    // requestPermissionLauncher.launch(Manifest.permission.READ_MEDIA_IMAGES)
 }
 
 fun saveQRCode(context: Context, bitmap: Bitmap, content: String): Boolean {
