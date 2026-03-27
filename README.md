@@ -51,8 +51,8 @@ A modern Android application for generating QR codes with analytics tracking. Bu
 - [x] Project setup with Jetpack Compose
 - [x] ZXing library integration
 - [x] Basic QR generation (URL, text)
-- [x] Color customization
-- [ ] Save/export functionality
+- [x] Color customization (4 preset colors)
+- [x] Save/export functionality (save to gallery with MediaStore)
 - [ ] WiFi QR code support
 - [ ] Testing on multiple devices
 
