@@ -6,10 +6,12 @@ A modern Android application for generating QR codes with analytics tracking. Bu
 
 ### Current (Week 1-2)
 - ✅ Basic QR code generation (URLs, text)
-- ✅ Custom color selection
+- ✅ WiFi QR code generation (SSID, password, security type, hidden network)
+- ✅ Custom color selection (4 preset colors)
 - ✅ Real-time QR preview
 - ✅ Material Design 3 UI
-- ✅ Export functionality (in progress)
+- ✅ Export functionality (save to gallery with MediaStore)
+- ✅ QR code type selector (URL/Text/WiFi tabs)
 
 ### Planned (Week 3-4)
 - 🔲 Logo embedding
@@ -53,7 +55,7 @@ A modern Android application for generating QR codes with analytics tracking. Bu
 - [x] Basic QR generation (URL, text)
 - [x] Color customization (4 preset colors)
 - [x] Save/export functionality (save to gallery with MediaStore)
-- [ ] WiFi QR code support
+- [x] WiFi QR code support (SSID, password, security type, hidden network)
 - [ ] Testing on multiple devices
 
 **Week 3-4: Analytics & Upsell**
