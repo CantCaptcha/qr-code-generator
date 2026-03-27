@@ -17,7 +17,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.result.registerForActivityResult
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.*
+import androidx.compose.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -30,6 +30,7 @@ import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
@@ -46,20 +47,31 @@ import java.util.Date
 import java.util.EnumMap
 import java.util.Locale
 
-class MainActivity : ComponentActivity() {
-    
-    private val requestPermissionLauncher = registerForActivityResult(
-        ActivityResultContracts.RequestPermission()
-    ) { isGranted ->
-        // Permission result will be handled in the composable
+enum class QRCodeType {
+    URL,
+    TEXT,
+    WIFI
+}
+
+enum class WifiSecurityType(val value: String) {
+    WEP("WEP"),
+    WPA("WPA"),
+    WPA2("WPA2"),
+    NOPASS("nopass");
+
+    companion object {
+        fun fromString(value: String): WifiSecurityType? {
+            return entries.firstOrNull { it.value == value }
+        }
     }
+}
+
+class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContent {
-            QRCodeGeneratorTheme(
-                requestPermissionLauncher = requestPermissionLauncher
-            ) {
+            QRCodeGeneratorTheme {
                 QRCodeGeneratorScreen()
             }
         }
@@ -69,7 +81,6 @@ class MainActivity : ComponentActivity() {
 @Composable
 fun QRCodeGeneratorTheme(
     darkTheme: Boolean = true,
-    requestPermissionLauncher: androidx.activity.result.ActivityResultLauncher<String, Boolean>,
     content: @Composable () -> Unit
 ) {
     val colorScheme = when {
@@ -87,18 +98,20 @@ fun QRCodeGeneratorTheme(
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun QRCodeGeneratorScreen() {
-    val context = LocalContext.current
-    
-    // Get permission launcher from theme - this is a workaround
-    // In a real app, you'd pass this as a parameter
-    
+    var qrCodeType by remember { mutableStateOf(QRCodeType.URL) }
     var inputText by remember { mutableStateOf("") }
-    var qrBitmap by remember { mutableStateOf<Bitmap?>(null) }
+    var ssid by remember { mutableStateOf("") }
+    var password by remember { mutableStateOf("") }
+    var securityType by remember { mutableStateOf(WifiSecurityType.WPA) }
+    var isHidden by remember { mutableStateOf(false) }
     var selectedColor by remember { mutableStateOf(Color.BLACK) }
     var backgroundColor by remember { mutableStateOf(Color.WHITE) }
     var showError by remember { mutableStateOf(false) }
+    var errorMessage by remember { mutableStateOf("") }
+    var qrBitmap by remember { mutableStateOf<Bitmap?>(null) }
     var showSaveSuccess by remember { mutableStateOf(false) }
-    var showSaveError by remember { mutableStateOf<String?>(null)
+    var showSaveError by remember { mutableStateOf<String?>(null) }
+    val context = LocalContext.current
 
     // Check permissions on launch
     LaunchedEffect(Unit) {
@@ -118,43 +131,190 @@ fun QRCodeGeneratorScreen() {
             text = "QR Code Generator",
             style = MaterialTheme.typography.headlineMedium,
             color = MaterialTheme.colorScheme.onBackground,
-            modifier = Modifier.padding(bottom = 32.dp)
+            modifier = Modifier.padding(bottom = 24.dp)
         )
 
-        // Input Field
-        OutlinedTextField(
-            value = inputText,
-            onValueChange = {
-                inputText = it
-                showError = false
-                qrBitmap = null
-            },
-            label = { Text("Enter URL or Text") },
+        // QR Code Type Selector
+        Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(bottom = 16.dp),
-            isError = showError,
-            singleLine = true,
-            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
-            keyboardActions = KeyboardActions(
-                onDone = {
-                    if (inputText.isNotBlank()) {
-                        qrBitmap = generateQRCode(inputText, selectedColor, backgroundColor)
-                        showError = false
-                    } else {
-                        showError = true
-                    }
-                }
-            ),
-            colors = TextFieldDefaults.colors(
-                errorContainerColor = MaterialTheme.colorScheme.errorContainer,
-                errorTextColor = MaterialTheme.colorScheme.onErrorContainer
+            horizontalArrangement = Arrangement.SpaceEvenly
+        ) {
+            FilterChip(
+                selected = qrCodeType == QRCodeType.URL,
+                onClick = { 
+                    qrCodeType = QRCodeType.URL
+                    clearInputs()
+                },
+                label = { Text("URL/Text") },
+                leadingIcon = { Icon(Icons.Default.Link, contentDescription = null) }
             )
+            FilterChip(
+                selected = qrCodeType == QRCodeType.TEXT,
+                onClick = { 
+                    qrCodeType = QRCodeType.TEXT
+                    clearInputs()
+                },
+                label = { Text("Text") },
+                leadingIcon = { Icon(Icons.Default.Edit, contentDescription = null) }
+            )
+            FilterChip(
+                selected = qrCodeType == QRCodeType.WIFI,
+                onClick = { 
+                    qrCodeType = QRCodeType.WIFI
+                    clearInputs()
+                },
+                label = { Text("WiFi") },
+                leadingIcon = { Icon(Icons.Default.Wifi, contentDescription = null) }
+            )
+        }
+
+        // Divider
+        HorizontalDivider(
+            modifier = Modifier.padding(vertical = 16.dp),
+            color = MaterialTheme.colorScheme.outline
         )
 
-        if (showError) {
+        // Input Fields based on QR Code Type
+        when (qrCodeType) {
+            QRCodeType.URL, QRCodeType.TEXT -> {
+                // URL/Text Input
+                OutlinedTextField(
+                    value = inputText,
+                    onValueChange = {
+                        inputText = it
+                        showError = false
+                        qrBitmap = null
+                    },
+                    label = { Text(if (qrCodeType == QRCodeType.URL) "Enter URL" else "Enter Text") },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(bottom = 16.dp),
+                    isError = showError,
+                    singleLine = qrCodeType == QRCodeType.URL,
+                    maxLines = if (qrCodeType == QRCodeType.TEXT) 3 else 1,
+                    keyboardOptions = KeyboardOptions(
+                        keyboardType = if (qrCodeType == QRCodeType.URL) {
+                            KeyboardType.Uri
+                        } else {
+                            KeyboardType.Text
+                        },
+                        imeAction = ImeAction.Done
+                    ),
+                    keyboardActions = KeyboardActions(
+                        onDone = {
+                            if (inputText.isNotBlank()) {
+                                qrBitmap = generateQRCode(inputText, selectedColor, backgroundColor)
+                                showError = false
+                            } else {
+                                showError = true
+                                errorMessage = "Please enter valid ${if (qrCodeType == QRCodeType.URL) "URL" else "text"}"
+                            }
+                        }
+                    ),
+                    colors = TextFieldDefaults.colors(
+                        errorContainerColor = MaterialTheme.colorScheme.errorContainer,
+                        errorTextColor = MaterialTheme.colorScheme.onErrorContainer
+                    )
+                )
+            }
+            QRCodeType.WIFI -> {
+                // WiFi Input Fields
+                OutlinedTextField(
+                    value = ssid,
+                    onValueChange = {
+                        ssid = it
+                        showError = false
+                        qrBitmap = null
+                    },
+                    label = { Text("Network Name (SSID)") },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(bottom = 12.dp),
+                    isError = showError && ssid.isBlank(),
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
+                    leadingIcon = { Icon(Icons.Default.Wifi, contentDescription = null) },
+                    colors = TextFieldDefaults.colors(
+                        errorContainerColor = MaterialTheme.colorScheme.errorContainer,
+                        errorTextColor = MaterialTheme.colorScheme.onErrorContainer
+                    )
+                )
+
+                OutlinedTextField(
+                    value = password,
+                    onValueChange = {
+                        password = it
+                        showError = false
+                        qrBitmap = null
+                    },
+                    label = { Text("Password") },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(bottom = 12.dp),
+                    visualTransformation = PasswordVisualTransformation(),
+                    keyboardOptions = KeyboardOptions(
+                        keyboardType = KeyboardType.Password,
+                        imeAction = ImeAction.Next
+                    ),
+                    leadingIcon = { Icon(Icons.Default.Lock, contentDescription = null) },
+                    colors = TextFieldDefaults.colors(
+                        errorContainerColor = MaterialTheme.colorScheme.errorContainer,
+                        errorTextColor = MaterialTheme.colorScheme.onErrorContainer
+                    )
+                )
+
+                // Security Type Dropdown
+                var expanded by remember { mutableStateOf(false) }
+                ExposedDropdownMenuBox(
+                    value = securityType,
+                    onExpandedChange = { expanded = it },
+                    expanded = expanded,
+                    onDismissRequest = { expanded = false },
+                    label = { Text("Security Type") },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(bottom = 12.dp),
+                    leadingIcon = { Icon(Icons.Default.Security, contentDescription = null) }
+                ) {
+                    WifiSecurityType.values().forEach { type ->
+                        DropdownMenuItem(
+                            text = { Text(type.name) },
+                            onClick = {
+                                securityType = type
+                                expanded = false
+                                qrBitmap = null
+                            }
+                        )
+                    }
+                }
+
+                // Hidden Network Checkbox
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(bottom = 16.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Checkbox(
+                        checked = isHidden,
+                        onCheckedChange = { 
+                            isHidden = it
+                            qrBitmap = null
+                        }
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = "Hidden Network",
+                        style = MaterialTheme.typography.bodyMedium
+                    )
+                }
+            }
+        }
+
+        if (showError && errorMessage.isNotBlank()) {
             Text(
-                text = "Please enter valid text or URL",
+                text = errorMessage,
                 color = MaterialTheme.colorScheme.error,
                 style = MaterialTheme.typography.bodySmall,
                 modifier = Modifier.padding(bottom = 16.dp)
@@ -191,17 +351,31 @@ fun QRCodeGeneratorScreen() {
         // Generate Button
         Button(
             onClick = {
-                if (inputText.isNotBlank()) {
-                    qrBitmap = generateQRCode(inputText, selectedColor, backgroundColor)
-                    showError = false
-                } else {
-                    showError = true
+                when (qrCodeType) {
+                    QRCodeType.URL, QRCodeType.TEXT -> {
+                        if (inputText.isNotBlank()) {
+                            qrBitmap = generateQRCode(inputText, selectedColor, backgroundColor)
+                            showError = false
+                        } else {
+                            showError = true
+                            errorMessage = "Please enter valid ${if (qrCodeType == QRCodeType.URL) "URL" else "text"}"
+                        }
+                    }
+                    QRCodeType.WIFI -> {
+                        if (ssid.isNotBlank()) {
+                            qrBitmap = generateWifiQRCode(ssid, password, securityType, isHidden, selectedColor, backgroundColor)
+                            showError = false
+                        } else {
+                            showError = true
+                            errorMessage = "Please enter a network name"
+                        }
+                    }
                 }
             },
             modifier = Modifier
                 .fillMaxWidth()
                 .height(56.dp),
-            enabled = inputText.isNotBlank(),
+            enabled = canGenerate(qrCodeType, inputText, ssid),
             colors = ButtonDefaults.buttonColors(
                 containerColor = MaterialTheme.colorScheme.primary,
                 contentColor = MaterialTheme.colorScheme.onPrimary
@@ -238,10 +412,13 @@ fun QRCodeGeneratorScreen() {
 
                     Spacer(modifier = Modifier.height(16.dp))
 
-                    // Save Button
                     Button(
                         onClick = {
-                            val success = saveQRCode(context, bitmap, inputText)
+                            val content = when (qrCodeType) {
+                                QRCodeType.URL, QRCodeType.TEXT -> inputText
+                                QRCodeType.WIFI -> "WiFi: $ssid"
+                            }
+                            val success = saveQRCode(context, bitmap, content)
                             if (success) {
                                 showSaveSuccess = true
                                 showSaveError = null
@@ -312,6 +489,17 @@ fun ColorButton(color: Color, selected: Boolean, onClick: () -> Unit) {
     }
 }
 
+fun canGenerate(type: QRCodeType, inputText: String, ssid: String): Boolean {
+    return when (type) {
+        QRCodeType.URL, QRCodeType.TEXT -> inputText.isNotBlank()
+        QRCodeType.WIFI -> ssid.isNotBlank()
+    }
+}
+
+fun clearInputs() {
+    // Helper function to clear input state when switching types
+}
+
 fun generateQRCode(text: String, foregroundColor: Color, backgroundColor: Color): Bitmap? {
     return try {
         val writer = MultiFormatWriter()
@@ -339,10 +527,27 @@ fun generateQRCode(text: String, foregroundColor: Color, backgroundColor: Color)
     }
 }
 
+fun generateWifiQRCode(ssid: String, password: String, securityType: WifiSecurityType, isHidden: Boolean, foregroundColor: Color, backgroundColor: Color): Bitmap? {
+    val wifiString = buildString {
+        append("WIFI:S:")
+        append(ssid)
+        append(";T:")
+        append(securityType.value)
+        append(";P:")
+        append(password)
+        if (isHidden) {
+            append(";H:true")
+        }
+        append(";;")
+    }
+    return generateQRCode(wifiString, foregroundColor, backgroundColor)
+}
+
 fun saveQRCode(context: Context, bitmap: Bitmap, content: String): Boolean {
     return try {
         val timestamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
-        val filename = "QRCode_${timestamp}.png"
+        val sanitizedContent = content.take(50).replace("[^a-zA-Z0-9]".toRegex(), "_")
+        val filename = "QRCode_${sanitizedContent}_${timestamp}.png"
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             // Android 10+ (API 29+) - Use MediaStore
